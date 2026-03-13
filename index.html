@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mini P6 Scheduler</title>
+    <meta name="theme-color" content="#0056b3">
+    <meta name="description" content="Mobile-first CPM Scheduling Engine">
+    
+    <!-- PWA Manifest -->
+    <link rel="manifest" href="manifest.json">
+    
+    <!-- Tailwind CSS (CDN for simplicity) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Icons -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+
+    <style>
+        /* Custom Scrollbar for Gantt */
+        .gantt-scroll::-webkit-scrollbar { height: 8px; }
+        .gantt-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        
+        /* SVG Grid Lines */
+        .grid-line { stroke: #e2e8f0; stroke-width: 1; }
+        .today-line { stroke: #ef4444; stroke-width: 2; stroke-dasharray: 4; }
+        .bar { transition: all 0.3s ease; }
+        .bar:hover { opacity: 0.8; }
+        
+        /* Modal Transitions */
+        .modal { transition: opacity 0.25s ease; }
+        body.modal-active { overflow: hidden; }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800 font-sans h-screen flex flex-col">
+
+    <!-- Header -->
+    <header class="bg-blue-700 text-white p-4 shadow-md flex justify-between items-center shrink-0">
+        <div class="flex items-center gap-2">
+            <i class="fas fa-project-diagram text-xl"></i>
+            <h1 class="font-bold text-lg">MiniP6</h1>
+        </div>
+        <div class="flex gap-3">
+            <button onclick="app.toggleSettings()" class="p-2 hover:bg-blue-600 rounded"><i class="fas fa-cog"></i></button>
+            <button onclick="app.exportProject()" class="p-2 hover:bg-blue-600 rounded"><i class="fas fa-download"></i></button>
+            <label class="p-2 hover:bg-blue-600 rounded cursor-pointer">
+                <i class="fas fa-upload"></i>
+                <input type="file" id="importFile" class="hidden" accept=".json" onchange="app.importProject(this)">
+            </label>
+        </div>
+    </header>
+
+    <!-- Toolbar -->
+    <div class="bg-white p-2 border-b flex gap-2 overflow-x-auto shrink-0">
+        <button onclick="app.loadTemplate()" class="bg-green-600 text-white px-3 py-1 rounded text-sm whitespace-nowrap">Load EPC Template</button>
+        <button onclick="app.checkLogic()" class="bg-gray-600 text-white px-3 py-1 rounded text-sm whitespace-nowrap"><i class="fas fa-check-circle"></i> Check Logic</button>
+        <button onclick="window.print()" class="bg-gray-200 text-gray-700 px-3 py-1 rounded text-sm whitespace-nowrap"><i class="fas fa-print"></i> Print</button>
+        <button onclick="app.openModal()" class="bg-blue-600 text-white px-3 py-1 rounded text-sm whitespace-nowrap ml-auto"><i class="fas fa-plus"></i> Add Activity</button>
+    </div>
+
+    <!-- Main Content -->
+    <main class="flex-1 overflow-hidden flex flex-col relative">
+        
+        <!-- Tabs -->
+        <div class="flex border-b bg-white">
+            <button onclick="app.switchView('gantt')" id="tab-gantt" class="flex-1 py-2 text-blue-600 border-b-2 border-blue-600 font-medium">Gantt</button>
+            <button onclick="app.switchView('list')" id="tab-list" class="flex-1 py-2 text-gray-500 font-medium">List</button>
+        </div>
+
+        <!-- Gantt View -->
+        <div id="view-gantt" class="flex-1 overflow-auto relative bg-white">
+            <div id="gantt-container" class="min-w-[800px] p-4 relative">
+                <!-- SVG injected here -->
+            </div>
+        </div>
+
+        <!-- List View -->
+        <div id="view-list" class="hidden flex-1 overflow-auto bg-white">
+            <table class="w-full text-left text-sm">
+                <thead class="bg-gray-100 sticky top-0">
+                    <tr>
+                        <th class="p-3 border-b">ID</th>
+                        <th class="p-3 border-b">Name</th>
+                        <th class="p-3 border-b">Dur</th>
+                        <th class="p-3 border-b">Start</th>
+                        <th class="p-3 border-b">Finish</th>
+                        <th class="p-3 border-b text-right">Action</th>
+                    </tr>
+                </thead>
+                <tbody id="activity-list-body">
+                    <!-- Rows injected here -->
+                </tbody>
+            </table>
+        </div>
+    </main>
+
+    <!-- Edit Modal -->
+    <div id="activity-modal" class="modal opacity-0 pointer-events-none fixed w-full h-full top-0 left-0 flex items-center justify-center z-50 bg-black bg-opacity-50">
+        <div class="bg-white rounded-lg shadow-xl w-11/12 max-w-md p-6 transform scale-95 transition-transform duration-200">
+            <h2 class="text-xl font-bold mb-4" id="modal-title">Edit Activity</h2>
+            <form id="activity-form" onsubmit="app.saveActivity(event)">
+                <input type="hidden" id="edit-id">
+                <div class="mb-3">
+                    <label class="block text-xs font-bold mb-1">Activity Name</label>
+                    <input type="text" id="edit-name" required class="w-full border p-2 rounded">
+                </div>
+                <div class="flex gap-3 mb-3">
+                    <div class="w-1/2">
+                        <label class="block text-xs font-bold mb-1">Category</label>
+                        <select id="edit-category" class="w-full border p-2 rounded">
+                            <option value="Early Design">Early Design</option>
+                            <option value="Engineering">Engineering</option>
+                            <option value="Procurement">Procurement</option>
+                            <option value="Construction">Construction</option>
+                            <option value="Commissioning">Commissioning</option>
+                            <option value="Start up">Start up</option>
+                        </select>
+                    </div>
+                    <div class="w-1/2">
+                        <label class="block text-xs font-bold mb-1">Type</label>
+                        <select id="edit-type" class="w-full border p-2 rounded">
+                            <option value="Task">Task</option>
+                            <option value="Milestone">Milestone</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <label class="block text-xs font-bold mb-1">Duration (Days)</label>
+                    <input type="number" id="edit-duration" min="0" class="w-full border p-2 rounded">
+                </div>
+                <div class="mb-4">
+                    <label class="block text-xs font-bold mb-1">Predecessors (ID,Type e.g. 1:FS,2:SS)</label>
+                    <input type="text" id="edit-predecessors" placeholder="1:FS" class="w-full border p-2 rounded">
+                    <p class="text-xs text-gray-500 mt-1">Format: ID:Type separated by comma. Types: FS, SS.</p>
+                </div>
+                <div class="flex justify-end gap-2">
+                    <button type="button" onclick="app.closeModal()" class="px-4 py-2 bg-gray-200 rounded">Cancel</button>
+                    <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded">Save</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settings-modal" class="modal opacity-0 pointer-events-none fixed w-full h-full top-0 left-0 flex items-center justify-center z-50 bg-black bg-opacity-50">
+        <div class="bg-white rounded-lg shadow-xl w-11/12 max-w-sm p-6">
+            <h2 class="text-xl font-bold mb-4">Settings</h2>
+            <div class="mb-4">
+                <label class="block text-xs font-bold mb-1">Project Start Date</label>
+                <input type="date" id="setting-start-date" class="w-full border p-2 rounded">
+            </div>
+            <div class="mb-4">
+                <label class="block text-xs font-bold mb-1">Working Hours (Start)</label>
+                <input type="time" id="setting-work-start" class="w-full border p-2 rounded">
+            </div>
+             <div class="flex justify-end gap-2">
+                <button type="button" onclick="app.toggleSettings()" class="px-4 py-2 bg-gray-200 rounded">Close</button>
+                <button type="button" onclick="app.saveSettings()" class="px-4 py-2 bg-blue-600 text-white rounded">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed bottom-4 left-1/2 transform -translate-x-1/2 bg-gray-800 text-white px-4 py-2 rounded shadow-lg opacity-0 transition-opacity duration-300 pointer-events-none z-50">
+        Message
+    </div>
+
+    <script src="app.js"></script>
+    <script>
+        // Register Service Worker
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('sw.js');
+        }
+    </script>
+</body>
+</html>
